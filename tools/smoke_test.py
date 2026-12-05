@@ -5,6 +5,7 @@
 
 import sys
 import types
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,6 +25,7 @@ from weather.cities import CityRepository
 from weather.config import WeatherConfig
 from weather.models import COORDINATES, DailyEntry, Location, Snapshot
 from weather.providers import ProviderError, create, provider_classes
+from weather.schedule import ScheduleNoticeTracker
 from weather.service import build_payload
 
 PASS, FAIL = "  ok ", "FAIL "
@@ -197,11 +199,24 @@ check(
     tomorrow["text"] == "明日细雨将至，出门莫忘带伞。",
     tomorrow["text"],
 )
-check("明日提醒不再输出温度", "temperatureHigh" not in tomorrow)
+check("明日提醒带具体描述", tomorrow.get("description") == "小雨", tomorrow.get("description"))
+check(
+    "明日提醒带温度区间",
+    (tomorrow.get("temperatureLow"), tomorrow.get("temperatureHigh")) == ("16", "20"),
+    f"{tomorrow.get('temperatureLow')}~{tomorrow.get('temperatureHigh')}",
+)
 check(
     "明日提醒带图标",
     tomorrow["iconPath"].endswith("drizzle.json"),
     tomorrow["iconPath"].rsplit("/", 1)[-1],
+)
+plain_tomorrow = Snapshot(canonical=0)
+plain_tomorrow.tomorrow = DailyEntry(canonical=0, temp_high=26, temp_low=18)
+plain_payload = build_payload(plain_tomorrow, Location(name="测试"), None)
+check(
+    "明日描述回落到统一中文名",
+    plain_payload["tomorrow"].get("description") == "晴",
+    plain_payload["tomorrow"].get("description"),
 )
 no_tomorrow = build_payload(Snapshot(), Location(), None)
 check("没有明日数据时不提醒", no_tomorrow["tomorrow"]["available"] is False)
@@ -237,6 +252,96 @@ for canonical, tomorrow_high, expected, label in (
     text = tomorrow_text(canonical, tomorrow_high)
     check(f"明日文案 {label}", text == expected, text)
 check("明日未知天气不提醒", tomorrow_text(codes.UNKNOWN, 25) == "")
+
+
+section("课间 / 放学提醒判定")
+
+
+def entry(kind, start, end, ident="e"):
+    return {"id": ident, "type": kind, "startTime": start, "endTime": end}
+
+
+def at(hour, minute, second=0):
+    return datetime(2026, 12, 5, hour, minute, second)
+
+
+tracker = ScheduleNoticeTracker()
+class_1 = entry("class", "10:00", "10:45", "c1")
+class_2 = entry("class", "11:00", "11:45", "c2")
+check("首次观察不触发", tracker.update(class_1, [], at(10, 0)) is None)
+event = tracker.update(None, [class_2], at(10, 45))
+check(
+    "课间时长按下一节课开始计算",
+    event is not None and event.kind == "break" and event.minutes == 15,
+    str(event),
+)
+check("课间结束后不重复触发", tracker.update(None, [class_2], at(10, 46)) is None)
+check("进入下一节课不触发", tracker.update(class_2, [], at(11, 0)) is None)
+event = tracker.update(None, [], at(11, 45))
+check(
+    "最后一节课触发放学",
+    event is not None and event.kind == "dismissal",
+    str(event),
+)
+
+tracker = ScheduleNoticeTracker()
+tracker.update(entry("class", "10:00", "10:45", "c1"), [], at(10, 0))
+event = tracker.update(entry("activity", "11:00", "12:00", "a1"), [], at(10, 45))
+check(
+    "最后一节后接活动仍算放学",
+    event is not None and event.kind == "dismissal",
+    str(event),
+)
+
+tracker = ScheduleNoticeTracker()
+tracker.update(entry("class", "10:00", "10:45", "c1"), [], at(10, 0))
+event = tracker.update(
+    entry("activity", "11:00", "12:00", "a1"),
+    [entry("class", "13:00", "13:45", "c3")],
+    at(10, 45),
+)
+check("课后活动期间不按课间提醒", event is None, str(event))
+
+tracker = ScheduleNoticeTracker()
+tracker.update(entry("class", "10:00", "10:45", "c1"), [], at(10, 0))
+event = tracker.update(entry("break", "10:45", "11:00", "b1"), [class_2], at(10, 45))
+check(
+    "显式 break 条目也按到下一节课计算",
+    event is not None and event.kind == "break" and event.minutes == 15,
+    str(event),
+)
+
+tracker = ScheduleNoticeTracker()
+tracker.update(entry("class", "10:00", "10:45", "c1"), [], at(10, 0))
+event = tracker.update(None, [entry("class", "10:45", "11:30", "c2")], at(10, 45))
+check("连续上课不触发", event is None, str(event))
+
+tracker = ScheduleNoticeTracker()
+tracker.update(entry("class", "10:00", "10:45", "c1"), [], at(10, 0))
+event = tracker.update(None, [class_2], at(10, 30))
+check("课中编辑课表不误判为下课", event is None, str(event))
+
+tracker = ScheduleNoticeTracker()
+tracker.update(entry("activity", "10:00", "10:45", "a1"), [], at(10, 0))
+event = tracker.update(None, [class_2], at(10, 45))
+check("活动结束不触发下课", event is None, str(event))
+
+
+class _EnumValue:
+    """模拟 pydantic 的 EntryType：str 子类，取 .value 才是小写值。"""
+
+    def __init__(self, value):
+        self.value = value
+
+
+tracker = ScheduleNoticeTracker()
+tracker.update(entry(_EnumValue("class"), "10:00", "10:45", "c1"), [], at(10, 0))
+event = tracker.update(None, [class_2], at(10, 45))
+check(
+    "兼容 EntryType 枚举",
+    event is not None and event.kind == "break" and event.minutes == 15,
+    str(event),
+)
 
 
 section("提供商注册")

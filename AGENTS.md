@@ -45,6 +45,24 @@ cw-plugin-pack                  # 生成 .cwplugin
 cw-plugin-pack --format zip     # 生成 .zip
 ```
 
+**每次完成代码改动后都要重新打包**，产物放 `dist/`（已 gitignore）。文件名跟
+`cwplugin.json` 的 id 走：`dist/com.helloswx.weather.huoiop.cwplugin` /
+`dist/com.helloswx.weather.huoiop.zip`。
+
+本机 `cw-plugin-pack` 不在 PATH 时，用 CW2 冻结环境里的 SDK 工具。只把 `ClassWidgets`
+包复制到临时目录，避免 `libs` 里的 pydantic 遮住 venv 自带的版本；同时需要 UTF-8 输出
+和能访问 PyPI 的 index：
+
+```bash
+cp -r "<cw_dev1129>/data/plugins/com.helloswx.weather.huoiop/libs/ClassWidgets" /tmp/cwsdk/
+PYTHONPATH=/tmp/cwsdk PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
+PIP_INDEX_URL=https://pypi.org/simple \
+python -m ClassWidgets.SDK.tools.packager . \
+  -o dist/com.helloswx.weather.huoiop.cwplugin
+```
+
+加 `--format zip -o dist/com.helloswx.weather.huoiop.zip` 生成 zip 版本，两个格式都更新。
+
 发布走 `.github/workflows/release.yml`：推送 `v*.*.*` tag，或手动触发 workflow 并填版本号。
 工作流在 CI 里把 tag 版本写进打包用的 `cwplugin.json`，**不会提交回仓库**；不要手动改仓库里的
 版本号去「对齐」tag。CI 只发 GitHub Release，不发布到插件广场（见 workflow 里的注释）。
@@ -60,6 +78,7 @@ weather/
   codes.py                  # 天气代码归一化、Meteocons 图标映射、光晕、提醒文案
   alerts.py                 # 各源预警归一化、从正文解析指标
   config.py                 # WeatherConfig（CW2 ConfigBaseModel）
+  schedule.py               # 课表运行时事件（课间 / 放学）判定，纯 Python
   models.py                 # Location / Snapshot / HourlyEntry 等 dataclass
   geolocate.py              # IP 粗定位
   http.py                   # stdlib urllib JSON 请求
@@ -186,6 +205,17 @@ CW2 的 `ConfigBaseModel.__setattr__` 每写一个字段都会做一次全量同
   （否则会少存一格，历史 bug 见 `fbcaa5e`）。
 - 到点提醒的时间配置是 `["HH:MM", ...]` 数组；QML 同时兼容旧的逗号分隔字符串。
   提醒时长 `notice_seconds` 限制在 5–180 秒。
+- 课间 / 放学提醒由 CW2 `PluginAPI.runtime`（SDK ≥0.7.0）驱动：
+  `weather/schedule.py` 的 `ScheduleNoticeTracker` 把 `current_entry` 变化解析成
+  `break` / `dismissal` 事件，`main.py` 通过 `breakDetected` / `dismissalDetected`
+  信号发给 QML。阈值与开关是小组件设置（`break_notice_enabled` /
+  `break_notice_minutes` / `dismissal_notice_enabled`），阈值过滤和提醒排程都在 QML。
+  最后一节课只发 `dismissal`，不发 `break`。
+- 自动事件与手动 HH:MM 共用 `outdoorNoticeFired` / `tomorrowNoticeFired` 分钟级去重：
+  同一时刻同类提醒只播一次；当前天气与明日天气撞车时明日优先。
+- 到点提醒的标题会带具体天气（`当前天气 · 阵雨 18℃` / `明日天气 · 小雨 16~20℃`）：
+  当前天气取 payload 的 `description` + `temperature`，明日天气取 `tomorrow` 里的
+  `description` / `temperatureLow` / `temperatureHigh`（区间显示为最低~最高）。
 - 图标路径必须是以 `file://` 开头的 URI（`codes.icon_path()` 负责），qt-lottie 只认本地文件 URI。
 
 新增小组件设置时，三处一起改：
@@ -193,6 +223,10 @@ CW2 的 `ConfigBaseModel.__setattr__` 每写一个字段都会做一次全量同
 1. `main.py` 的 `WIDGET_DEFAULTS`；
 2. `qml/WidgetSettings.qml` 里的控件与写回；
 3. `qml/WeatherWidget.qml` 里的读取与展示。
+
+`WidgetSettings.qml` 按「显示 / 屏幕轮播 / 定时提醒 / 自动提醒」分组，组标题用
+`Typography.BodyStrong`（与 `SettingsPage.qml` 一致）；新设置项放进对应分组，
+不要平铺到末尾。跨分组的开关（如「提醒显示时长」）放在它主要服务的分组里。
 
 ## 城市库与生成物
 
@@ -225,18 +259,35 @@ node tools/render_sprites.mjs        # 可选：重新渲染雪碧图（需要 N
 
 `metrics.json`、`city_pinyin.json` 都是生成物，不要手改；改了 Lottie 或城市库后按上面的顺序重跑。
 
+## 本机 CW2 源码
+
+本机调试用的 CW2 源码 / 开发环境在 `D:\Huoiop 项目\CW2`（git 仓库；Windows venv 为
+`.venv\Scripts\python.exe`，QML 在 `src\qml`，RinUI 在 `.venv\Lib\site-packages`）。
+另有一份冻结版 CW2 在 `C:\Users\hutao\Desktop\cw_dev1129`，打包用的 SDK 工具在它的
+`data\plugins\com.helloswx.weather.huoiop\libs\ClassWidgets` 下。
+查 CW2 本体行为或插件 API 时直接读这里的源码，别靠猜：
+
+- `src\core\plugin\components.py`、`src\core\plugin\models.py`：插件 API（`PluginAPI` /
+  `RuntimeAPI` / `NotificationAPI` 等）与 payload 定义。
+- `src\core\schedule\runtime.py`、`model.py`、`service.py`：课表运行时、`EntryType`、
+  `current_status` / `current_entry` / `remaining_time` 的计算语义。
+- `src\core\notification\*.py`：通知 Provider 与 dispatch 流程。
+
+`tools/settings_harness.py` 会自动在 `~/Class-Widgets-2` 和 `D:\Huoiop 项目\CW2`
+之间寻找开发环境，也可以用环境变量 `CW2_ROOT` 指定。
+
 ## 测试
 
 没有 pytest 套件，验证靠两个脚本：
 
 - `tools/smoke_test.py`：不依赖 CW2 本体，用 pydantic 顶替 `ClassWidgets.SDK`。覆盖天气代码、
-  图标、预警解析、城市库、提醒文案、提供商注册、不可用状态、配置默认值。
+  图标、预警解析、城市库、提醒文案、课间 / 放学判定、提供商注册、不可用状态、配置默认值。
   「在线抓取」一节需要网络，失败只打印 `FAIL`、不计入退出码，所以离线也能跑完。
 - `tools/settings_harness.py`：离屏加载真实的 `SettingsPage.qml` + 真实 `Plugin` 后端（只打桩
   CW2 API），验证控件存在、Tooltip 样式、异步城市接口不阻塞、切换数据源后城市重映射、
   城市对话框、卸载时线程能收尾。
-  它写死了 `~/Class-Widgets-2/.venv/lib/python3.13/site-packages` 和
-  `~/Class-Widgets-2/src/qml`，并要求该环境里装有 RinUI；换机器要先改路径。
+  它按 `CW2_ROOT` 环境变量、`~/Class-Widgets-2`、`D:\Huoiop 项目\CW2` 的顺序
+  寻找开发环境（含 RinUI 的 venv 与 `src/qml`），换机器可用 `CW2_ROOT` 覆盖。
 
 改动后端逻辑 → 至少跑 smoke test；改动 QML / 设置页 → 跑 settings harness；改异步路径 →
 确认 GUI 线程没有新增阻塞，并检查卸载时线程能结束。

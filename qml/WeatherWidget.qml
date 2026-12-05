@@ -30,6 +30,21 @@ Widget {
         target: backend
         function onDataChanged() { root.backendRevision++ }
         function onConfigChanged() { root.backendRevision++ }
+        // 后端课表运行时只负责发事件；阈值 / 开关属于每个小组件的设置，
+        // 这里先挂起，由 noticeClock 与手动时间点统一去重后再播。
+        function onBreakDetected(key, minutes) {
+            if (!root.breakNoticeEnabled || key === root.lastBreakKey)
+                return
+            root.pendingBreakKey = String(key)
+            root.pendingBreakMinutes = Number(minutes) || 0
+            root.pendingBreakAt = Date.now()
+        }
+        function onDismissalDetected(key) {
+            if (!root.dismissalNoticeEnabled || key === root.lastDismissalKey)
+                return
+            root.pendingDismissalKey = String(key)
+            root.pendingDismissalAt = Date.now()
+        }
     }
     readonly property bool available: !!selectedPayload && selectedPayload.available === true
     readonly property var alertInfo: (selectedPayload && selectedPayload.alert) || ({ "active": false })
@@ -42,9 +57,11 @@ Widget {
     readonly property int detailSeconds: settings && settings.detail_seconds ? settings.detail_seconds : 6
 
     // ------------------------------------------------------------------ 到点提醒
-    // 室外状态 / 明日天气两种提醒各自配置每日触发时刻（HH:MM 数组）。
-    // 到点后接管屏幕，时长由 notice_seconds 控制（默认 30 秒）；
-    // 同一时刻只触发一次，多组撞车时排队播放。
+    // 手动：室外状态 / 明日天气各自配置每日触发时刻（HH:MM 数组）。
+    // 自动：课间时长 >= 阈值时显示当前天气（最后一节课除外）；
+    //       当天最后一节课结束时显示明日天气。
+    // 到点后接管屏幕，时长由 notice_seconds 控制（默认 30 秒）。
+    // 同一时刻同类提醒只播一次；当前天气与明日天气撞车时明日优先。
     readonly property int noticeSeconds: {
         var value = settings && settings.notice_seconds ? Number(settings.notice_seconds) : 30
         if (isNaN(value))
@@ -53,12 +70,39 @@ Widget {
     }
     readonly property var outdoorNoticeTimes: parseNoticeTimes(settings && settings.outdoor_notice_times)
     readonly property var tomorrowNoticeTimes: parseNoticeTimes(settings && settings.tomorrow_notice_times)
+    readonly property bool breakNoticeEnabled: !!(settings && settings.break_notice_enabled)
+    readonly property int breakNoticeMinutes: {
+        var value = settings && settings.break_notice_minutes ? Number(settings.break_notice_minutes) : 10
+        if (isNaN(value))
+            value = 10
+        return Math.max(1, Math.min(180, Math.round(value)))
+    }
+    readonly property bool dismissalNoticeEnabled: !!(settings && settings.dismissal_notice_enabled)
+    readonly property bool autoNoticesEnabled: breakNoticeEnabled || dismissalNoticeEnabled
+    readonly property bool noticeClockNeeded: outdoorNoticeTimes.length > 0
+            || tomorrowNoticeTimes.length > 0 || autoNoticesEnabled
+    // 后端事件先挂起，由 noticeClock 统一消费；数据暂时不可用时保留一小段时间补播。
+    readonly property int autoNoticeTtl: 120000
+    property string pendingBreakKey: ""
+    property int pendingBreakMinutes: 0
+    property real pendingBreakAt: 0
+    property string pendingDismissalKey: ""
+    property real pendingDismissalAt: 0
+    property string lastBreakKey: ""
+    property string lastDismissalKey: ""
     property string outdoorNoticeFired: ""
     property string tomorrowNoticeFired: ""
     property var noticeQueue: []
     property string noticeKind: ""
     property var noticeData: ({})
     readonly property bool noticeActive: noticeKind !== ""
+
+    /*! 提醒标题：基础名后接具体天气，如「明日天气 · 小雨 16~20℃」。 */
+    readonly property string noticeTitle: {
+        var base = noticeKind === "tomorrow" ? qsTr("明日天气") : qsTr("当前天气")
+        var detail = noticeDetail()
+        return detail ? base + " · " + detail : base
+    }
 
     function pad2(value) {
         return value < 10 ? "0" + value : String(value)
@@ -90,6 +134,58 @@ Widget {
                 + " " + pad2(now.getHours()) + ":" + pad2(now.getMinutes())
     }
 
+    /*! 标题里的具体信息：当前天气用实时温度，明日天气用最低~最高温。 */
+    function noticeDetail() {
+        var parts = []
+        var description = String(noticeData.description || "").trim()
+        if (description)
+            parts.push(description)
+        if (noticeKind === "tomorrow") {
+            var low = String(noticeData.temperatureLow || "")
+            var high = String(noticeData.temperatureHigh || "")
+            if (low && high)
+                parts.push(low === high ? low + "℃" : low + "~" + high + "℃")
+            else if (low || high)
+                parts.push((low || high) + "℃")
+        } else {
+            var temperature = String(noticeData.temperature || "")
+            if (temperature)
+                parts.push(temperature + "℃")
+        }
+        return parts.join(" ")
+    }
+
+    function noticeFor(kind, data) {
+        if (kind === "tomorrow") {
+            var tomorrow = data && data.tomorrow
+            if (!tomorrow || tomorrow.available !== true || !tomorrow.text)
+                return null
+            return {
+                "kind": "tomorrow",
+                "text": String(tomorrow.text),
+                "description": String(tomorrow.description || ""),
+                "temperatureHigh": String(tomorrow.temperatureHigh || ""),
+                "temperatureLow": String(tomorrow.temperatureLow || ""),
+                "iconPath": tomorrow.iconPath || "",
+                "iconScale": tomorrow.iconScale || 1,
+                "glowColor": tomorrow.glowColor || "#F8AF18",
+                "glowAlpha": tomorrow.glowAlpha || 0.15
+            }
+        }
+        if (!data || !data.outdoorText)
+            return null
+        return {
+            "kind": "outdoor",
+            "text": String(data.outdoorText),
+            "description": String(data.description || ""),
+            "temperature": String(data.temperature || ""),
+            "iconPath": data.iconPath || "",
+            "iconScale": data.iconScale || 1,
+            "glowColor": data.glowColor || "#F8AF18",
+            "glowAlpha": data.glowAlpha || 0.15
+        }
+    }
+
     function checkNotices() {
         var now = new Date()
         var hhmm = pad2(now.getHours()) + ":" + pad2(now.getMinutes())
@@ -98,34 +194,85 @@ Widget {
         if (!data || data.available !== true)
             return
 
-        // 只有真正播出才记下这一分钟：应用启动 / 刷新恰好卡在触发点时，
-        // 等天气数据回来还能补上这次提醒。
-        if (outdoorNoticeTimes.indexOf(hhmm) >= 0 && outdoorNoticeFired !== stamp) {
-            if (data.outdoorText) {
-                outdoorNoticeFired = stamp
-                enqueueNotice({
-                    "kind": "outdoor",
-                    "text": String(data.outdoorText),
-                    "iconPath": data.iconPath || "",
-                    "iconScale": data.iconScale || 1,
-                    "glowColor": data.glowColor || "#F8AF18",
-                    "glowAlpha": data.glowAlpha || 0.15
-                })
-            }
+        // 过期的自动化事件不再补播。
+        if (pendingBreakKey && now.getTime() - pendingBreakAt > autoNoticeTtl)
+            pendingBreakKey = ""
+        if (pendingDismissalKey && now.getTime() - pendingDismissalAt > autoNoticeTtl)
+            pendingDismissalKey = ""
+
+        // 已播过 / 不满足阈值的事件先消费掉，避免每秒重复评估。
+        if (pendingBreakKey && (!breakNoticeEnabled
+                || pendingBreakMinutes < breakNoticeMinutes
+                || pendingBreakKey === lastBreakKey))
+            pendingBreakKey = ""
+        if (pendingDismissalKey && (!dismissalNoticeEnabled
+                || pendingDismissalKey === lastDismissalKey))
+            pendingDismissalKey = ""
+
+        var autoOutdoor = pendingBreakKey !== ""
+        var autoTomorrow = pendingDismissalKey !== ""
+        var outdoorMinute = outdoorNoticeTimes.indexOf(hhmm) >= 0
+        var tomorrowMinute = tomorrowNoticeTimes.indexOf(hhmm) >= 0
+        var outdoorDone = outdoorNoticeFired === stamp
+        var tomorrowDone = tomorrowNoticeFired === stamp
+
+        // 本分钟已经播过同类提醒：自动事件也按「重合」处理，只显示一次。
+        if (autoOutdoor && outdoorDone) {
+            lastBreakKey = pendingBreakKey
+            pendingBreakKey = ""
+            autoOutdoor = false
+        }
+        if (autoTomorrow && tomorrowDone) {
+            lastDismissalKey = pendingDismissalKey
+            pendingDismissalKey = ""
+            autoTomorrow = false
         }
 
-        if (tomorrowNoticeTimes.indexOf(hhmm) >= 0 && tomorrowNoticeFired !== stamp) {
-            var tomorrow = data.tomorrow
-            if (tomorrow && tomorrow.available === true && tomorrow.text) {
+        // 明日优先：本分钟是明日提醒时刻且已经播过，当前天气一律让路，
+        // 也避免同一分钟内下一拍又把当前天气补播出来。
+        if (tomorrowMinute && tomorrowDone) {
+            if (autoOutdoor) {
+                lastBreakKey = pendingBreakKey
+                pendingBreakKey = ""
+            }
+            return
+        }
+
+        var manualOutdoor = outdoorMinute && !outdoorDone
+        var manualTomorrow = tomorrowMinute && !tomorrowDone
+
+        // 明日优先：任一来源的明日提醒到期时，本拍不再播当前天气。
+        if (autoTomorrow || manualTomorrow) {
+            var tomorrowNotice = noticeFor("tomorrow", data)
+            if (tomorrowNotice) {
                 tomorrowNoticeFired = stamp
-                enqueueNotice({
-                    "kind": "tomorrow",
-                    "text": String(tomorrow.text),
-                    "iconPath": tomorrow.iconPath || "",
-                    "iconScale": tomorrow.iconScale || 1,
-                    "glowColor": tomorrow.glowColor || "#F8AF18",
-                    "glowAlpha": tomorrow.glowAlpha || 0.15
-                })
+                if (autoTomorrow) {
+                    lastDismissalKey = pendingDismissalKey
+                    pendingDismissalKey = ""
+                }
+                if (autoOutdoor) {
+                    // 与明日重合，只显示一次。
+                    lastBreakKey = pendingBreakKey
+                    pendingBreakKey = ""
+                }
+                enqueueNotice(tomorrowNotice)
+                return
+            }
+            // 明日数据还没回来：手动提醒下一拍重试，自动提醒保留到 TTL；
+            // 当前天气可先行补位，避免两条都看不到。
+        }
+
+        if (autoOutdoor || manualOutdoor) {
+            var outdoorNotice = noticeFor("outdoor", data)
+            if (outdoorNotice) {
+                // 只有真正播出才记下这一分钟：应用启动 / 刷新恰好卡在触发点时，
+                // 等天气数据回来还能补上这次提醒。
+                outdoorNoticeFired = stamp
+                if (autoOutdoor) {
+                    lastBreakKey = pendingBreakKey
+                    pendingBreakKey = ""
+                }
+                enqueueNotice(outdoorNotice)
             }
         }
     }
@@ -211,10 +358,10 @@ Widget {
         onRunningChanged: if (!running) root.summaryFlip = false
     }
 
-    // 到点提醒：每秒对一次本地时间，命中配置里的 HH:MM 就播放一次。
+    // 到点提醒：每秒对一次本地时间 / 消费后端课表事件。
     Timer {
         id: noticeClock
-        running: root.outdoorNoticeTimes.length > 0 || root.tomorrowNoticeTimes.length > 0
+        running: root.noticeClockNeeded
         repeat: true
         interval: 1000
         triggeredOnStart: true
@@ -251,7 +398,7 @@ Widget {
     text: {
         switch (screen) {
         case "notice":
-            return noticeKind === "tomorrow" ? qsTr("明日天气") : qsTr("当前天气")
+            return root.noticeTitle
         case "unavailable":
             return (selectedPayload && selectedPayload.city) || qsTr("天气")
         case "hourly":

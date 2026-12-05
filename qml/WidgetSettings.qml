@@ -128,6 +128,14 @@ SettingsLayout {
         function onConfigChanged() { layout.reloadCities() }
     }
 
+    // ------------------------------------------------------------------ 显示
+    Text {
+        Layout.fillWidth: true
+        Layout.leftMargin: 4
+        typography: Typography.BodyStrong
+        text: qsTr("显示")
+    }
+
     SettingCard {
         Layout.fillWidth: true
         icon.name: "ic_fluent_location_20_regular"
@@ -160,6 +168,15 @@ SettingsLayout {
             onActivated: settings.content_mode = values[currentIndex]
             Component.onCompleted: currentIndex = Math.max(0, values.indexOf(settings.content_mode || "current"))
         }
+    }
+
+    // ------------------------------------------------------------------ 屏幕轮播
+    Text {
+        Layout.fillWidth: true
+        Layout.topMargin: 12
+        Layout.leftMargin: 4
+        typography: Typography.BodyStrong
+        text: qsTr("屏幕轮播")
     }
 
     SettingCard {
@@ -227,6 +244,15 @@ SettingsLayout {
         }
     }
 
+    // ------------------------------------------------------------------ 定时提醒
+    Text {
+        Layout.fillWidth: true
+        Layout.topMargin: 12
+        Layout.leftMargin: 4
+        typography: Typography.BodyStrong
+        text: qsTr("定时提醒")
+    }
+
     SettingCard {
         Layout.fillWidth: true
         icon.name: "ic_fluent_weather_sunny_20_regular"
@@ -265,7 +291,7 @@ SettingsLayout {
         Layout.fillWidth: true
         icon.name: "ic_fluent_timer_20_regular"
         title: qsTr("提醒显示时长")
-        description: qsTr("每条到点提醒持续显示的秒数（5~180），默认 30 秒")
+        description: qsTr("每条提醒持续显示的秒数（5~180），默认 30 秒")
 
         SpinBox {
             objectName: "noticeSecondsBox"
@@ -279,6 +305,65 @@ SettingsLayout {
                 if (settings) settings.notice_seconds = value
             })
             Component.onCompleted: value = settings && settings.notice_seconds ? settings.notice_seconds : 30
+        }
+    }
+
+    // ------------------------------------------------------------------ 自动提醒
+    Text {
+        Layout.fillWidth: true
+        Layout.topMargin: 12
+        Layout.leftMargin: 4
+        typography: Typography.BodyStrong
+        text: qsTr("自动提醒")
+    }
+
+    SettingCard {
+        Layout.fillWidth: true
+        icon.name: "ic_fluent_timer_20_regular"
+        title: qsTr("课间天气提醒")
+        description: qsTr("课间时长达到阈值时显示当前天气；当天最后一节课不触发")
+
+        Switch {
+            id: breakNoticeSwitch
+            objectName: "breakNoticeSwitch"
+            onToggled: settings.break_notice_enabled = checked
+            Component.onCompleted: checked = settings && settings.break_notice_enabled === true
+        }
+    }
+
+    SettingCard {
+        Layout.fillWidth: true
+        visible: breakNoticeSwitch.checked
+        icon.name: "ic_fluent_timer_20_regular"
+        title: qsTr("课间提醒阈值")
+        description: qsTr("课间至少多少分钟才显示当前天气（1~180 分钟）")
+
+        SpinBox {
+            objectName: "breakNoticeMinutesBox"
+            Layout.preferredWidth: 150
+            from: 1
+            to: 180
+            stepSize: 1
+            // RinUI 的上下箭头先发 valueModified 再改 value，推迟一轮再读最终值
+            onValueModified: Qt.callLater(function() {
+                if (settings) settings.break_notice_minutes = value
+            })
+            Component.onCompleted: value = settings && settings.break_notice_minutes
+                    ? settings.break_notice_minutes : 10
+        }
+    }
+
+    SettingCard {
+        Layout.fillWidth: true
+        icon.name: "ic_fluent_calendar_20_regular"
+        title: qsTr("放学明日天气提醒")
+        description: qsTr("当天最后一节课结束时显示明日天气")
+
+        Switch {
+            id: dismissalNoticeSwitch
+            objectName: "dismissalNoticeSwitch"
+            onToggled: settings.dismissal_notice_enabled = checked
+            Component.onCompleted: checked = settings && settings.dismissal_notice_enabled === true
         }
     }
 }

@@ -263,12 +263,16 @@ def _format_temperature(value: float | None) -> str:
     return f"{round(value):d}"
 
 
-def _description_of(snapshot: Snapshot) -> str:
+def _localized_description(description: str, canonical: int) -> str:
     """优先用数据源的中文描述，否则回落到归一化编号的中文名。"""
-    description = (snapshot.description or "").strip()
-    if description and any("一" <= character <= "鿿" for character in description):
-        return description
-    return codes.canonical_description(snapshot.canonical) or description
+    text = (description or "").strip()
+    if text and any("一" <= character <= "鿿" for character in text):
+        return text
+    return codes.canonical_description(canonical) or text
+
+
+def _description_of(snapshot: Snapshot) -> str:
+    return _localized_description(snapshot.description, snapshot.canonical)
 
 
 #: 明日最高温相对今天变化多少算「大幅」/「普通」
@@ -346,7 +350,7 @@ def _tomorrow_text(tomorrow: DailyEntry, today_high: float | None) -> str:
 def _tomorrow_screen(
     tomorrow: DailyEntry | None, today_high: float | None
 ) -> dict[str, Any]:
-    """构造「明日天气」提醒：单行文案，不展示具体温度。"""
+    """构造「明日天气」提醒：正文保持单行，描述与温度供标题拼接。"""
     if tomorrow is None:
         return {"available": False}
     text = _tomorrow_text(tomorrow, today_high)
@@ -358,6 +362,9 @@ def _tomorrow_screen(
     screen = {
         "available": True,
         "text": text,
+        "description": _localized_description(tomorrow.description, tomorrow.canonical),
+        "temperatureHigh": _format_temperature(tomorrow.temp_high),
+        "temperatureLow": _format_temperature(tomorrow.temp_low),
         "precipitating": codes.is_precipitation(tomorrow.canonical),
         "glowColor": colour,
         "glowAlpha": alpha,

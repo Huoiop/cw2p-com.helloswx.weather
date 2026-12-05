@@ -17,6 +17,7 @@ A Class Widgets plugin.
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ from weather.cities import PROVINCE_CITY_LIMIT, SEARCH_LIMIT, built_in_cities
 from weather.config import WeatherConfig
 from weather.models import CITY, COORDINATES
 from weather.providers import get_provider_class
+from weather.schedule import ScheduleNoticeTracker
 
 WIDGET_ID = "helloswx.weather"
 WIDGET_DEFAULTS = {
@@ -56,6 +58,12 @@ WIDGET_DEFAULTS = {
     # 空数组表示关闭。提醒时长由 notice_seconds 控制（默认 30 秒）。
     "outdoor_notice_times": [],
     "tomorrow_notice_times": [],
+    # 课间提醒：课间时长 >= break_notice_minutes 时显示当前天气。
+    # 当天最后一节课不触发（由 dismissal_notice_enabled 负责明日天气）。
+    "break_notice_enabled": False,
+    "break_notice_minutes": 10,
+    # 放学提醒：当天最后一节课结束时显示明日天气。
+    "dismissal_notice_enabled": False,
     "notice_seconds": 30,
 }
 
@@ -257,11 +265,17 @@ class Plugin(CW2Plugin):
     provincesLoaded = Signal(str, "QVariant")
     cityListLoaded = Signal(str, int, "QVariant")
     citiesFound = Signal(str, int, "QVariant")
+    # 课表运行时事件：课间（key, 分钟数）/ 当天最后一节课（key）。
+    # 具体阈值和开关属于每个小组件的设置，由 QML 过滤。
+    breakDetected = Signal(str, int)
+    dismissalDetected = Signal(str)
 
     def __init__(self, api: PluginAPI):
         super().__init__(api)
         self.config = WeatherConfig()
         service.migrate_cities(self.config)
+        self._schedule_runtime: Any = None
+        self._schedule_tracker = ScheduleNoticeTracker()
         self._payload: dict[str, Any] = {"available": False, "error": "正在获取天气…"}
         self._city_payloads: dict[str, dict[str, Any]] = {}
         self._fetch_workers: dict[str, service.FetchWorker] = {}
@@ -376,6 +390,7 @@ class Plugin(CW2Plugin):
             icon="ic_fluent_weather_partly_cloudy_day_20_regular",
         )
 
+        self._connect_schedule_runtime()
         self._restart_timer()
         # 城市库索引 + 拼音表提前在后台建好，用户第一次打开「添加城市」时就不用
         # 等（几十毫秒的 GIL 时间，放在这里付比放在点击之后好）。
@@ -390,6 +405,7 @@ class Plugin(CW2Plugin):
 
     def on_unload(self):
         self._timer.stop()
+        self._disconnect_schedule_runtime()
         self._flush_config_sync()
         self._tasks.shutdown(300)
         workers = tuple(self._fetch_workers.values())
@@ -412,6 +428,62 @@ class Plugin(CW2Plugin):
             self.api.ui.unregister_settings_page(self._settings_page)
         except Exception:  # noqa: BLE001, S110 - 卸载时页面可能已经没了
             pass
+
+    # ------------------------------------------------------------------ 课表提醒
+
+    def _connect_schedule_runtime(self) -> None:
+        """连接 CW2 课表运行时；旧版本没有 ``runtime`` 时静默跳过。"""
+        if self._schedule_runtime is not None:
+            self._disconnect_schedule_runtime()
+        runtime = getattr(self.api, "runtime", None)
+        if runtime is None:
+            return
+        updated = getattr(runtime, "updated", None)
+        connect = getattr(updated, "connect", None)
+        if not callable(connect):
+            return
+        try:
+            connect(self._on_schedule_updated)
+        except (RuntimeError, TypeError) as error:
+            logger.warning(f"课表运行时连接失败: {error}")
+            return
+        self._schedule_runtime = runtime
+
+    def _disconnect_schedule_runtime(self) -> None:
+        runtime = self._schedule_runtime
+        self._schedule_runtime = None
+        self._schedule_tracker.reset()
+        if runtime is None:
+            return
+        try:
+            runtime.updated.disconnect(self._on_schedule_updated)
+        except (AttributeError, RuntimeError, TypeError):
+            pass  # 本体先一步销毁 / 信号已断
+
+    def _on_schedule_updated(self) -> None:
+        """每秒一次的课表状态回调，只在「下课」那一拍发出事件。"""
+        runtime = self._schedule_runtime
+        if runtime is None:
+            return
+        try:
+            now = runtime.current_time
+            offset = int(getattr(runtime, "time_offset", 0) or 0)
+            if offset:
+                now = now + timedelta(seconds=offset)
+            event = self._schedule_tracker.update(
+                runtime.current_entry,
+                runtime.next_entries,
+                now,
+            )
+        except Exception as error:  # noqa: BLE001 - CW2 回调边界，单次失败不能带崩插件
+            logger.warning(f"读取课表状态失败: {error}")
+            return
+        if event is None:
+            return
+        if event.kind == "break":
+            self.breakDetected.emit(event.key, event.minutes)
+        else:
+            self.dismissalDetected.emit(event.key)
 
     def _restart_timer(self):
         minutes = max(5, int(self.config.refresh_minutes or 5))

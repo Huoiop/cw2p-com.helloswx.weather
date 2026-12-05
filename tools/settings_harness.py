@@ -6,6 +6,7 @@
     QT_QPA_PLATFORM=offscreen .venv/bin/python tools/settings_harness.py
 """
 
+import os
 import sys
 import time
 import types
@@ -14,18 +15,37 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+
+def _cw2_root() -> Path:
+    """定位 CW2 开发环境：环境变量优先，其次常见位置。"""
+    candidates = []
+    env = os.environ.get("CW2_ROOT")
+    if env:
+        candidates.append(Path(env))
+    candidates += [
+        Path.home() / "Class-Widgets-2",
+        Path(r"D:\Huoiop 项目\CW2"),
+    ]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return candidates[0]
+
+
+def _site_packages(root: Path) -> Path:
+    windows = root / ".venv" / "Lib" / "site-packages"
+    if windows.is_dir():
+        return windows
+    for candidate in (root / ".venv" / "lib").glob("python*/site-packages"):
+        if candidate.is_dir():
+            return candidate
+    return windows
+
+
+CW2_ROOT = _cw2_root()
+
 # RinUI 必须在 QGuiApplication 之前导入（它要设置 HiDPI 缩放策略）
-sys.path.insert(
-    0,
-    str(
-        Path.home()
-        / "Class-Widgets-2"
-        / ".venv"
-        / "lib"
-        / "python3.13"
-        / "site-packages"
-    ),
-)
+sys.path.insert(0, str(_site_packages(CW2_ROOT)))
 from pydantic import BaseModel
 from PySide6.QtCore import QEventLoop, QObject, QTimer, Slot
 from PySide6.QtGui import QGuiApplication
@@ -109,7 +129,7 @@ app = QGuiApplication(sys.argv)
 
 # qmldir 里写的是 module RinUI，所以 import path 要指向 RinUI 的父目录
 RINUI_PATH = Path(RinUI.__file__).resolve().parent.parent
-CW_QML = Path.home() / "Class-Widgets-2" / "src" / "qml"
+CW_QML = CW2_ROOT / "src" / "qml"
 
 plugin = main.Plugin(_StubAPI())
 # 跳过首次自动定位，测试不依赖网络
