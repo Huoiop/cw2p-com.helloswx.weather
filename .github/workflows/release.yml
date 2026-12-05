@@ -85,7 +85,7 @@ jobs:
 
       # 本仓库是修改版，只发 GitHub Release，不发布到插件广场。
       # 如需恢复：加回 `cw-plugin-publish` 步骤并配置 CWPT_TOKEN secret，
-      # 注意插件 ID com.helloswx.weather 与原版相同，发布会撞上原版的广场条目。
+      # 发布前先确认 cwplugin.json 里的插件 id 与广场条目的对应关系。
 
       - name: Create and push version tag
         if: github.event_name == 'workflow_dispatch'

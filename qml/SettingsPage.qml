@@ -16,7 +16,9 @@ import "components"
 */
 PluginPage {
     id: page
-    pluginId: "com.helloswx.weather"
+    // 必须与 cwplugin.json 的 id 一致：RinUI 的导航只 push 页面，不会把 CW2
+    // 注册时附带的 properties 传进来，PluginPage.backend 只能靠这里取。
+    pluginId: "com.helloswx.weather.huoiop"
     title: qsTr("天气")
 
     property var info: ({})

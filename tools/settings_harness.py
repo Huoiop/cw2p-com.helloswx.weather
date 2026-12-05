@@ -47,8 +47,8 @@ class _CW2Plugin(QObject):
     def __init__(self, api):
         super().__init__()
         self.PATH = ROOT
-        self.meta = {"id": "cw2p-com.helloswx.weather"}
-        self.pid = "cw2p-com.helloswx.weather"
+        self.meta = {"id": "com.helloswx.weather.huoiop"}
+        self.pid = "com.helloswx.weather.huoiop"
         self.api = api
 
     def on_load(self):
@@ -142,7 +142,7 @@ ApplicationWindow {{
         id: loader
         anchors.fill: parent
         source: "{SETTINGS_URI}"
-        onLoaded: item.pluginId = "cw2p-com.helloswx.weather"
+        onLoaded: item.pluginId = "com.helloswx.weather.huoiop"
     }}
 }}
 """

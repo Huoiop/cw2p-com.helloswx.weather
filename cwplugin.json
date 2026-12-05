@@ -1,6 +1,6 @@
 {
   "id": "com.helloswx.weather.huoiop",
-  "name": "天气（Huoiop 特调）",
+  "name": "天气",
   "version": "0.2.0",
   "api_version": ">=0.7.0",
   "entry": "main.py",

@@ -7,7 +7,7 @@ from pydantic import Field
 
 
 class WeatherConfig(ConfigBaseModel):
-    """保存在 ``plugins.configs.cw2p-com.helloswx.weather`` 下的配置。"""
+    """保存在 ``plugins.configs.com.helloswx.weather.huoiop`` 下的配置。"""
 
     #: 当前天气提供商 ID
     provider: str = "xiaomi_weather"

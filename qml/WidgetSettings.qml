@@ -104,7 +104,9 @@ SettingsLayout {
         } else if (typeof Configs !== "undefined" && Configs.data) {
             const rootConfig = Configs.data
             const pluginConfigs = rootConfig.plugins && rootConfig.plugins.configs
-            const pluginConfig = pluginConfigs && pluginConfigs["com.helloswx.weather"]
+            // 配置按插件 id 存储；旧版本装在旧 id 下，升级后回退读取一次。
+            const pluginConfig = pluginConfigs && (pluginConfigs["com.helloswx.weather.huoiop"]
+                    || pluginConfigs["com.helloswx.weather"])
             cities = (pluginConfig && pluginConfig.cities) || []
         }
         for (let i = 0; i < (cities || []).length; i++) {
