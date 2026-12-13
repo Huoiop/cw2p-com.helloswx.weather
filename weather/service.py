@@ -280,27 +280,248 @@ _TOMORROW_BIG_CHANGE = 6
 _TOMORROW_SMALL_CHANGE = 3
 
 
-def _tomorrow_weather_text(canonical: int) -> str:
-    """没有明显升降温、也没有降水时的明日天气文案。"""
+#: 明日提醒每种情境各 10 条；触发时由 QML 随机挑一条，避免文案重复。
+#: 文案会显示在教室大屏上：描述天气为主，建议只作「宜 / 可」的轻声提示，不用祈使句。
+_TOMORROW_BIG_DROP_PRECIP_SNOW = (
+    "明日风雪骤寒，厚衣正当其时。",
+    "明日寒气挟雪，棉衣为宜。",
+    "明日风雪添冷，衣着不宜过薄。",
+    "明日骤冷有雪，衣袜宜厚。",
+    "明日雪落温降，围巾宜备。",
+    "明日冷空气至，衣着宜厚。",
+    "明日风雪袭来，体感严寒。",
+    "明日寒潮带雪，冬装宜备。",
+    "明日气温大跌，御寒衣物宜备。",
+    "明日雪冷交加，衣帽俱全。",
+)
+_TOMORROW_BIG_DROP_PRECIP_RAIN = (
+    "明日风雨添凉，伞与外套宜备。",
+    "明日雨冷齐至，湿冷明显。",
+    "明日降温落雨，雨具外套宜备。",
+    "明日雨势带寒，衣着宜暖。",
+    "明日风雨骤凉，体感偏冷。",
+    "明日寒雨将至，外套宜备。",
+    "明日冷雨敲窗，气温偏低。",
+    "明日降温有雨，雨具宜备。",
+    "明日风雨交加，寒意渐重。",
+    "明日湿冷来袭，脚下易凉。",
+)
+_TOMORROW_BIG_RISE_PRECIP_RAIN = (
+    "明日雨暖交加，雨具宜备，衣着宜轻。",
+    "明日暖中带雨，薄衣配伞为宜。",
+    "明日回暖有雨，雨具随身。",
+    "明日气温回升，雨里仍凉。",
+    "明日暖雨齐来，衣着轻便为宜。",
+    "明日升温逢雨，伞可随身。",
+    "明日雨中回暖，不必厚装。",
+    "明日暖意伴雨，雨具宜携。",
+    "明日气温上扬，雨具仍宜随身。",
+    "明日雨里回暖，衣着宜稍薄。",
+)
+_TOMORROW_BIG_RISE_PRECIP_SNOW = (
+    "明日暖意回升，衣可稍减。",
+    "明日回暖有雪，衣物不宜过厚。",
+    "明日气温趋暖，雪中仍冷。",
+    "明日暖雪相逢，衣着适中为宜。",
+    "明日升温落雪，冷暖交替。",
+    "明日寒意略退，雪天仍冷。",
+    "明日渐暖微雪，路面湿滑。",
+    "明日暖中飘雪，衣着轻暖为宜。",
+    "明日气温回暖，雪具宜备。",
+    "明日雪随暖至，雪量不大。",
+)
+_TOMORROW_BIG_DROP = (
+    # 作者彩蛋，保留原句，不要按大屏文案规范删改。
+    "明日气温骤降，不加衣服冻死你喵。",
+    "明日温度大跌，厚衣宜早备。",
+    "明日寒风降温，保暖衣物宜备。",
+    "明日一场寒潮，寒意逼人。",
+    "明日气温跳水，厚外套相宜。",
+    "明日凉意骤增，多一件衣物为宜。",
+    "明日温差很大，早晚体感偏凉。",
+    "明日冷空气到，气温走低。",
+    "明日气温直落，保暖尤为要紧。",
+    "明日寒意明显，帽子围巾正当时。",
+)
+_TOMORROW_BIG_RISE = (
+    "明日暖意回升，衣可稍减。",
+    "明日气温回升，可减一件衣。",
+    "明日阳光回暖，轻装可行。",
+    "明日暖风拂面，衣不必太厚。",
+    "明日升温明显，衣着可灵活增减。",
+    "明日暖意融融，衣着宜轻。",
+    "明日天气转暖，薄外套相宜。",
+    "明日气温抬升，出行舒爽。",
+    "明日暖流将至，衣物可减。",
+    "明日回暖明显，早晚仍有温差。",
+)
+_TOMORROW_PRECIP_MIXED = (
+    "明日雨雪交加，厚衣雨具皆宜。",
+    "明日雨里夹雪，伞与棉衣正当时。",
+    "明日雨雪混下，鞋面易湿。",
+    "明日雪中带雨，湿冷明显。",
+    "明日雨雪同至，路面湿滑。",
+    "明日湿冷交加，体感偏寒。",
+    "明日雨雪纷飞，行路不易。",
+    "明日冷雨夹雪，手足易凉。",
+    "明日雪雨难分，湿冷较重。",
+    "明日雨雪相伴，路面湿滑阴冷。",
+)
+_TOMORROW_PRECIP_SNOW = (
+    "明日有雪，气温偏低。",
+    "明日雪花将落，厚衣宜备。",
+    "明日降雪，地面易滑。",
+    "明日雪意渐浓，暖装为宜。",
+    "明日小雪纷纷，围巾正当时。",
+    "明日雪落无声，路面湿滑。",
+    "明日有雪，鞋底易滑。",
+    "明日雪至天寒，体感寒冷。",
+    "明日飘雪，手套宜备。",
+    "明日雪景虽好，保暖要紧。",
+)
+_TOMORROW_PRECIP_RAIN = (
+    "明日细雨将至，雨具宜备。",
+    "明日有雨，雨具随身。",
+    "明日雨点将落，雨具宜早备。",
+    "明日淅沥小雨，路面湿滑。",
+    "明日阴雨绵绵，雨具宜随身。",
+    "明日雨声渐近，空气潮湿。",
+    "明日有雨，门窗宜关。",
+    "明日小雨飘落，伞可随身。",
+    "明日雨意渐浓，空气湿润。",
+    "明日有雨，路面易有积水。",
+)
+_TOMORROW_SMALL_DROP = (
+    "明日微凉，衣可加一件。",
+    "明日凉意渐生，薄外套相宜。",
+    "明日温度小降，长袖为宜。",
+    "明日凉意初显，早晚体感偏凉。",
+    "明日气温略低，衣着宜略厚。",
+    "明日凉风起，外衣宜备一件。",
+    "明日小幅降温，早晚温差较大。",
+    "明日微凉有风，长袖正当其时。",
+    "明日温度下探，外套相宜。",
+    "明日稍凉，体感偏清冷。",
+)
+_TOMORROW_SMALL_RISE = (
+    "明日稍暖，衣可略减。",
+    "明日温度小升，衣物可薄些。",
+    "明日转暖，不必穿得太厚。",
+    "明日略有回暖，轻装亦可。",
+    "明日气温微升，体感较舒适。",
+    "明日稍暖，薄衣相宜。",
+    "明日暖意初现，衣着轻便为宜。",
+    "明日温度小涨，减一件无妨。",
+    "明日小幅回暖，出行舒爽。",
+    "明日略暖，早晚仍有凉意。",
+)
+_TOMORROW_CLEAR = (
+    "明日晴光可期，宜出门走走。",
+    "明日天朗气清，出行正当时。",
+    "明日阳光正好，光景正宜人。",
+    "明日碧空如洗，宜外出散步。",
+    "明日晴空万里，心境也随之明朗。",
+    "明日日暖风和，适宜户外活动。",
+    "明日晴光满路，宜早做安排。",
+    "明日天气晴好，适合舒展身心。",
+    "明日天气晴朗，宜出门舒展。",
+    "明日阳光充足，户外正宜。",
+)
+_TOMORROW_PARTLY_CLOUDY = (
+    "明日云影轻移，天气尚可。",
+    "明日半晴半云，出行皆宜。",
+    "明日云淡风轻，适合走走。",
+    "明日晴云相间，风光正好。",
+    "明日天有薄云，不碍出行。",
+    "明日云来云往，心绪平和。",
+    "明日疏云蔽日，气温舒适。",
+    "明日云影徘徊，出门无妨。",
+    "明日云中见晴，适合外出。",
+    "明日轻云浮动，宜自在出行。",
+)
+_TOMORROW_OVERCAST = (
+    "明日天色微沉，气温尚稳。",
+    "明日阴云不散，气温平稳。",
+    "明日云层低垂，出门无碍。",
+    "明日天色沉静，步履从容。",
+    "明日阴天无雨，适宜出行。",
+    "明日厚云压城，心宽即是晴。",
+    "明日天光微暗，外衣可添。",
+    "明日云幕低垂，雨意未至。",
+    "明日阴而不雨，早晚微凉。",
+    "明日云色沉沉，天光黯淡。",
+)
+_TOMORROW_FOG = (
+    "明日晨雾未散，行路宜缓。",
+    "明日大雾弥漫，能见度较低。",
+    "明日雾色蒙蒙，视野不清。",
+    "明日雾锁长街，视物模糊。",
+    "明日白雾茫茫，远近难辨。",
+    "明日浓雾未开，视野受限。",
+    "明日雾霭沉沉，方向难辨。",
+    "明日能见度低，景物朦胧。",
+    "明日雾里看路，前路不明。",
+    "明日雾气氤氲，空气潮湿。",
+)
+_TOMORROW_HAZE = (
+    "明日霾色未清，空气污浊。",
+    "明日空气浑浊，能见度低。",
+    "明日雾霾仍存，空气欠佳。",
+    "明日灰霾漫天，天色灰蒙。",
+    "明日霾气凝重，空气沉闷。",
+    "明日天色灰蒙，能见度偏低。",
+    "明日空气不佳，天色灰暗。",
+    "明日霾色沉沉，视野朦胧。",
+    "明日雾霾压城，室内为宜。",
+    "明日灰霾未散，天色昏黄。",
+)
+_TOMORROW_DUST = (
+    "明日风沙将起，空气干燥。",
+    "明日黄沙漫天，能见度低。",
+    "明日沙尘来袭，空气浑浊。",
+    "明日风沙蔽日，天色昏黄。",
+    "明日尘沙迷眼，戴镜为宜。",
+    "明日沙尘滚滚，风声较急。",
+    "明日土黄满天，天色昏暗。",
+    "明日风沙正劲，户外难行。",
+    "明日黄沙漫漫，视线受阻。",
+    "明日沙尘将至，天色转黄。",
+)
+_TOMORROW_WIND = (
+    "明日风大，行路费力。",
+    "明日大风起，帽子易飞。",
+    "明日风劲枝摇，坠物易落。",
+    "明日狂风阵阵，树枝易折。",
+    "明日风势不小，体感偏冷。",
+    "明日风大势急，行路不稳。",
+    "明日强风过境，危墙易倒。",
+    "明日风大物飞，沙尘易起。",
+    "明日迎风而行，寒意扑面。",
+    "明日大风连连，风声不止。",
+)
+
+
+def _tomorrow_weather_texts(canonical: int) -> tuple[str, ...]:
+    """没有明显升降温、也没有降水时的明日天气文案池。"""
     if canonical == 0:
-        return "明日晴光可期，宜出门走走。"
+        return _TOMORROW_CLEAR
     if canonical == 1:
-        return "明日云影轻移，天气尚可。"
+        return _TOMORROW_PARTLY_CLOUDY
     if canonical == 2:
-        return "明日天色微沉，心情自可明朗。"
+        return _TOMORROW_OVERCAST
     if codes.is_fog(canonical):
-        return "明日晨雾未散，行路宜缓。"
+        return _TOMORROW_FOG
     if codes.is_haze(canonical):
-        return "明日霾色未清，口罩护身。"
+        return _TOMORROW_HAZE
     if codes.is_dust(canonical):
-        return "明日风沙将起，护好口鼻。"
+        return _TOMORROW_DUST
     if canonical in (32, 33):
-        return "明日风大，行路当心。"
-    return ""
+        return _TOMORROW_WIND
+    return ()
 
 
-def _tomorrow_text(tomorrow: DailyEntry, today_high: float | None) -> str:
-    """按「降水 + 大幅温度变化 > 降水 > 大幅温度变化 > 普通温度变化 > 天气」选文案。"""
+def _tomorrow_texts(tomorrow: DailyEntry, today_high: float | None) -> tuple[str, ...]:
+    """按「降水 + 大幅温度变化 > 降水 > 大幅温度变化 > 普通温度变化 > 天气」选文案池。"""
     canonical = tomorrow.canonical
     precipitating = codes.is_precipitation(canonical)
     snowing = codes.is_snow(canonical)
@@ -320,31 +541,31 @@ def _tomorrow_text(tomorrow: DailyEntry, today_high: float | None) -> str:
 
     if big_drop and precipitating:
         return (
-            "明日风雪骤寒，厚衣务必加身。"
+            _TOMORROW_BIG_DROP_PRECIP_SNOW
             if snowing or mixed
-            else "明日风雨添凉，伞与外套，皆不可少。"
+            else _TOMORROW_BIG_DROP_PRECIP_RAIN
         )
     if big_rise and precipitating:
         return (
-            "明日雨暖交加，伞可携，衣勿过厚。"
-            if not snowing and not mixed
-            else "明日暖意回升，衣可稍减。"
+            _TOMORROW_BIG_RISE_PRECIP_SNOW
+            if snowing or mixed
+            else _TOMORROW_BIG_RISE_PRECIP_RAIN
         )
     if big_drop:
-        return "明日气温骤降，不加衣服冻死你喵。"
+        return _TOMORROW_BIG_DROP
     if big_rise:
-        return "明日暖意回升，衣可稍减。"
+        return _TOMORROW_BIG_RISE
     if precipitating:
         if mixed:
-            return "明日雨雪交加，厚衣与伞皆需。"
+            return _TOMORROW_PRECIP_MIXED
         if snowing:
-            return "明日有雪，添衣保暖。"
-        return "明日细雨将至，出门莫忘带伞。"
+            return _TOMORROW_PRECIP_SNOW
+        return _TOMORROW_PRECIP_RAIN
     if small_drop:
-        return "明日微凉，衣可加一件。"
+        return _TOMORROW_SMALL_DROP
     if small_rise:
-        return "明日稍暖，衣可略减。"
-    return _tomorrow_weather_text(canonical)
+        return _TOMORROW_SMALL_RISE
+    return _tomorrow_weather_texts(canonical)
 
 
 def _tomorrow_screen(
@@ -353,15 +574,15 @@ def _tomorrow_screen(
     """构造「明日天气」提醒：正文保持单行，描述与温度供标题拼接。"""
     if tomorrow is None:
         return {"available": False}
-    text = _tomorrow_text(tomorrow, today_high)
-    if not text:
+    texts = _tomorrow_texts(tomorrow, today_high)
+    if not texts:
         return {"available": False}
 
     slug = codes.icon_slug(tomorrow.canonical, False)
     colour, alpha = codes.glow_for(tomorrow.canonical, False)
     screen = {
         "available": True,
-        "text": text,
+        "texts": list(texts),
         "description": _localized_description(tomorrow.description, tomorrow.canonical),
         "temperatureHigh": _format_temperature(tomorrow.temp_high),
         "temperatureLow": _format_temperature(tomorrow.temp_low),
@@ -506,7 +727,7 @@ def build_payload(
             "precipitation": {"active": False},
             "alert": {"active": False},
             "hourly": [],
-            "outdoorText": "",
+            "outdoorTexts": [],
             "tomorrow": {"available": False},
         }
         payload.update(codes.icon_visual("code-yellow"))
@@ -535,7 +756,7 @@ def build_payload(
         "hourly": hourly,
         "precipitation": _precipitation_screen(snapshot) or {"active": False},
         "alert": _alert_screen(snapshot) or {"active": False},
-        "outdoorText": codes.outdoor_sentence(snapshot.canonical),
+        "outdoorTexts": list(codes.outdoor_sentences(snapshot.canonical, snapshot.night)),
         "tomorrow": _tomorrow_screen(snapshot.tomorrow, snapshot.temp_high),
     }
     payload.update(

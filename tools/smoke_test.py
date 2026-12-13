@@ -155,25 +155,51 @@ section("到点提醒文案")
 for canonical, label, expected in (
     (0, "晴", "阳光明媚，宜出门走走。"),
     (1, "多云", "云影徘徊，出门无妨。"),
-    (2, "阴", "云层低垂，心情勿沉。"),
+    (2, "阴", "云层低垂，天光柔和。"),
     (3, "阵雨", "阵雨忽至，伞在身边。"),
-    (4, "雷阵雨", "雷声隐隐，避雨檐下。"),
-    (5, "冰雹", "冰雹骤落，暂避室内。"),
-    (6, "雨夹雪", "雨雪相杂，备好伞衣。"),
-    (7, "小雨", "细雨如丝，出门带伞。"),
-    (8, "中雨", "雨势渐密，行路慢些。"),
-    (9, "大雨", "大雨滂沱，暂缓远行。"),
-    (14, "小雪", "雪花纷飞，添衣保暖。"),
-    (17, "暴雪", "风雪交加，不宜出门。"),
-    (18, "雾", "雾气氤氲，缓步慢行。"),
-    (19, "冻雨", "冻雨路滑，缓步慢行。"),
-    (20, "沙尘暴", "沙尘漫卷，护好口鼻。"),
-    (32, "大风", "风势正紧，帽要戴稳。"),
-    (53, "霾", "霾色沉沉，口罩护身。"),
+    (4, "雷阵雨", "雷声隐隐，雨势渐近。"),
+    (5, "冰雹", "冰雹骤落，户外不宜。"),
+    (6, "雨夹雪", "雨雪相杂，伞衣宜备。"),
+    (7, "小雨", "细雨如丝，雨具宜备。"),
+    (8, "中雨", "雨势渐密，路面湿滑。"),
+    (9, "大雨", "大雨滂沱，出行困难。"),
+    (14, "小雪", "雪花纷飞，气温偏低。"),
+    (17, "暴雪", "风雪交加，天地苍茫。"),
+    (18, "雾", "雾气氤氲，景物朦胧。"),
+    (19, "冻雨", "冻雨路滑，行走不易。"),
+    (20, "沙尘暴", "沙尘漫卷，空气浑浊。"),
+    (32, "大风", "风势正紧，帽子易飞。"),
+    (53, "霾", "霾色沉沉，空气浑浊。"),
 ):
-    sentence = codes.outdoor_sentence(canonical)
-    check(f"室外文案 {label}", sentence == expected, sentence)
-check("未知编号不提醒", codes.outdoor_sentence(codes.UNKNOWN) == "")
+    pool = codes.outdoor_sentences(canonical)
+    check(f"室外文案 {label}", pool[0] == expected, pool[0])
+    check(
+        f"室外文案池 {label}",
+        len(pool) == 10 and len(set(pool)) == 10 and all(pool),
+        f"{len(pool)} 条，{len(set(pool))} 种",
+    )
+check("未知编号不提醒", codes.outdoor_sentences(codes.UNKNOWN) == ())
+
+night_pool = codes.outdoor_sentences(0, night=True)
+check("夜间晴天文案", night_pool[0] == "夜空清朗，晚风微凉。", night_pool[0])
+check(
+    "夜间文案池",
+    len(night_pool) == 10 and len(set(night_pool)) == 10 and all(night_pool),
+    f"{len(night_pool)} 条，{len(set(night_pool))} 种",
+)
+check(
+    "夜间晴天文案不与白天重复",
+    set(night_pool).isdisjoint(codes.outdoor_sentences(0)),
+)
+check(
+    "夜间多云 / 阴也有独立文案",
+    codes.outdoor_sentences(1, night=True) != codes.outdoor_sentences(1)
+    and codes.outdoor_sentences(2, night=True) != codes.outdoor_sentences(2),
+)
+check(
+    "雨天夜间沿用天气文案",
+    codes.outdoor_sentences(7, night=True) == codes.outdoor_sentences(7),
+)
 
 notice_snapshot = Snapshot(
     canonical=3,
@@ -188,16 +214,28 @@ notice_snapshot.tomorrow = DailyEntry(
 )
 notice_payload = build_payload(notice_snapshot, Location(name="海口"), None)
 check(
-    "室外提醒文案进 payload",
-    notice_payload["outdoorText"] == "阵雨忽至，伞在身边。",
-    notice_payload["outdoorText"],
+    "室外提醒文案池进 payload",
+    notice_payload["outdoorTexts"] == list(codes.outdoor_sentences(3)),
+    f"{len(notice_payload['outdoorTexts'])} 条",
+)
+night_snapshot = Snapshot(canonical=0, night=True, description="晴", temperature=8)
+night_payload = build_payload(night_snapshot, Location(name="测试"), None)
+check(
+    "夜间 payload 使用夜版文案",
+    night_payload["outdoorTexts"] == list(codes.outdoor_sentences(0, night=True)),
+    night_payload["outdoorTexts"][0],
 )
 tomorrow = notice_payload["tomorrow"]
 check("明日提醒可用", tomorrow["available"] is True)
 check(
-    "明日提醒是单行文案",
-    tomorrow["text"] == "明日细雨将至，出门莫忘带伞。",
-    tomorrow["text"],
+    "明日提醒文案池是否 10 条",
+    len(tomorrow["texts"]) == 10 and len(set(tomorrow["texts"])) == 10,
+    f"{len(tomorrow['texts'])} 条",
+)
+check(
+    "明日提醒首条是单行文案",
+    tomorrow["texts"][0] == "明日细雨将至，雨具宜备。",
+    tomorrow["texts"][0],
 )
 check("明日提醒带具体描述", tomorrow.get("description") == "小雨", tomorrow.get("description"))
 check(
@@ -222,36 +260,44 @@ no_tomorrow = build_payload(Snapshot(), Location(), None)
 check("没有明日数据时不提醒", no_tomorrow["tomorrow"]["available"] is False)
 
 
-def tomorrow_text(canonical: int, tomorrow_high: float, today_high: float = 25) -> str:
-    """构造一次明日提醒，返回单行文案。"""
+def tomorrow_texts(
+    canonical: int, tomorrow_high: float, today_high: float = 25
+) -> list[str]:
+    """构造一次明日提醒，返回文案池。"""
     snapshot = Snapshot(canonical=0, temp_high=today_high)
     snapshot.tomorrow = DailyEntry(canonical=canonical, temp_high=tomorrow_high)
     payload = build_payload(snapshot, Location(name="测试"), None)
-    return str(payload["tomorrow"].get("text", ""))
+    return list(payload["tomorrow"].get("texts", []))
 
 
 for canonical, tomorrow_high, expected, label in (
-    (7, 18, "明日风雨添凉，伞与外套，皆不可少。", "大幅降温 + 雨"),
-    (14, 18, "明日风雪骤寒，厚衣务必加身。", "大幅降温 + 雪"),
-    (7, 32, "明日雨暖交加，伞可携，衣勿过厚。", "大幅升温 + 雨"),
+    (7, 18, "明日风雨添凉，伞与外套宜备。", "大幅降温 + 雨"),
+    (14, 18, "明日风雪骤寒，厚衣正当其时。", "大幅降温 + 雪"),
+    (7, 32, "明日雨暖交加，雨具宜备，衣着宜轻。", "大幅升温 + 雨"),
     (0, 18, "明日气温骤降，不加衣服冻死你喵。", "大幅降温"),
     (0, 32, "明日暖意回升，衣可稍减。", "大幅升温"),
-    (7, 22, "明日细雨将至，出门莫忘带伞。", "有雨"),
-    (14, 22, "明日有雪，添衣保暖。", "有雪"),
-    (6, 22, "明日雨雪交加，厚衣与伞皆需。", "雨夹雪"),
+    (7, 22, "明日细雨将至，雨具宜备。", "有雨"),
+    (14, 22, "明日有雪，气温偏低。", "有雪"),
+    (6, 22, "明日雨雪交加，厚衣雨具皆宜。", "雨夹雪"),
     (0, 21, "明日微凉，衣可加一件。", "普通降温"),
     (0, 29, "明日稍暖，衣可略减。", "普通升温"),
     (0, 25, "明日晴光可期，宜出门走走。", "晴"),
     (1, 25, "明日云影轻移，天气尚可。", "多云"),
-    (2, 25, "明日天色微沉，心情自可明朗。", "阴"),
+    (2, 25, "明日天色微沉，气温尚稳。", "阴"),
     (18, 25, "明日晨雾未散，行路宜缓。", "雾"),
-    (53, 25, "明日霾色未清，口罩护身。", "霾"),
-    (20, 25, "明日风沙将起，护好口鼻。", "沙尘"),
-    (32, 25, "明日风大，行路当心。", "大风"),
+    (53, 25, "明日霾色未清，空气污浊。", "霾"),
+    (20, 25, "明日风沙将起，空气干燥。", "沙尘"),
+    (32, 25, "明日风大，行路费力。", "大风"),
 ):
-    text = tomorrow_text(canonical, tomorrow_high)
-    check(f"明日文案 {label}", text == expected, text)
-check("明日未知天气不提醒", tomorrow_text(codes.UNKNOWN, 25) == "")
+    pool = tomorrow_texts(canonical, tomorrow_high)
+    first = pool[0] if pool else ""
+    check(f"明日文案 {label}", first == expected, first)
+    check(
+        f"明日文案池 {label}",
+        len(pool) == 10 and len(set(pool)) == 10 and all(pool),
+        f"{len(pool)} 条，{len(set(pool))} 种",
+    )
+check("明日未知天气不提醒", tomorrow_texts(codes.UNKNOWN, 25) == [])
 
 
 section("课间 / 放学提醒判定")

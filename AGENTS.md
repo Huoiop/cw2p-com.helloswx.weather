@@ -105,7 +105,7 @@ tools/                      # 开发期脚本，不随插件运行时调用
 2. `Plugin.refresh()` 为每个城市创建一个 `service.FetchWorker`（`QThread`），并发抓取；
    每个 worker 跑一次完整的「请求 → 解析 → `build_payload()`」。
 3. `build_payload()` 把 `Snapshot` 变成 QML 直接可用的 dict：主体温度 / 图标 / 光晕、
-   `hourly`、`precipitation`、`alert`、`outdoorText`、`tomorrow`。
+   `hourly`、`precipitation`、`alert`、`outdoorTexts`、`tomorrow`（明日文案池在 `tomorrow.texts`）。
 4. 结果通过信号回到 GUI 线程，按城市 id 存进 `_city_payloads`；`data` 始终代表默认城市。
 5. QML 通过 `backend.data`、`backend.dataForCity(cityId)`、`backend.refresh()` 等读取 / 操作。
 
@@ -187,8 +187,18 @@ CW2 的 `ConfigBaseModel.__setattr__` 每写一个字段都会做一次全量同
 - 归一化编号以 `data/xiaomi_weather_status.json` 为基准（0 晴 / 1 多云 / 2 阴 / … / 99 未知）。
 - 图标映射、光晕颜色、降水 / 雾 / 霾 / 沙尘判定都在 `weather/codes.py`；新增编号要同时补
   `_METEOCONS`、必要时的 `_PRECIPITATION` 等集合，并确认对应 Lottie 文件存在。
-- 「室外状态」「明日天气」文案（`codes.outdoor_sentence()`、`service._tomorrow_text()`）
-  是有意写成的固定风格（甚至带「冻死你喵」），修改前先确认产品意图，不要顺手改成公文体。
+- 「室外状态」「明日天气」文案（`codes.outdoor_sentences()`、`service._tomorrow_texts()`）
+  有意写成简短、偏古雅的固定风格，修改前先确认产品意图，不要顺手改成公文体。
+  这些文案会显示在教室大屏上，用词要中性克制：避免俚语、夸张、居家向建议和个人化口吻；
+  也不要假设学生有「行程」「晨练」「晒衣」之类的个人安排，提醒应能对上教室里的实际场景。
+  句式以陈述天气为主，建议只保留「宜 / 可」这类轻声措辞；不要用祈使句（「带伞」「添衣」
+  「慢行」）或「活动照旧 / 诸事照常」式的通知口吻。「可」要用得自然（如「衣可稍减」
+  「檐下可歇」），不要机械地加在「随身」这类状态词前；也避免「正用得着」「更合适」等口语。
+  唯一例外是「明日气温骤降，不加衣服冻死你喵」——作者有意保留的彩蛋，不要删改。
+  每种情境都是一组 10 条文案池，**不要改回单条**；payload 只传文案池，随机选取在 QML 里做，
+  这样每次触发都能换一句。
+- 晴 / 多云 / 阴的白天文案带日光意象，夜间改用 `_OUTDOOR_*_NIGHT` 池；
+  `outdoor_sentences(canonical, night)` 会优先取夜版，其余天气现象与昼夜无关，复用白天池。
 - 预警归一化在 `weather/alerts.py`：等级别名、标题整理、从正文解析「N 小时内 / ≥X 单位」。
   解析不出指标时返回空列表，界面会退回显示当前温度。
 
@@ -216,6 +226,8 @@ CW2 的 `ConfigBaseModel.__setattr__` 每写一个字段都会做一次全量同
 - 到点提醒的标题会带具体天气（`当前天气 · 阵雨 18℃` / `明日天气 · 小雨 16~20℃`）：
   当前天气取 payload 的 `description` + `temperature`，明日天气取 `tomorrow` 里的
   `description` / `temperatureLow` / `temperatureHigh`（区间显示为最低~最高）。
+- 提醒正文来自文案池（`outdoorTexts` / `tomorrow.texts`），每次触发由
+  `WeatherWidget.pickVariant()` 随机挑一条，并避免与上一次相同；后端不负责随机。
 - 图标路径必须是以 `file://` 开头的 URI（`codes.icon_path()` 负责），qt-lottie 只认本地文件 URI。
 
 新增小组件设置时，三处一起改：

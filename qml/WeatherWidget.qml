@@ -92,6 +92,9 @@ Widget {
     property string lastDismissalKey: ""
     property string outdoorNoticeFired: ""
     property string tomorrowNoticeFired: ""
+    // 上一次播过的文案，用来避免连续两次抽到同一句。
+    property string lastOutdoorText: ""
+    property string lastTomorrowText: ""
     property var noticeQueue: []
     property string noticeKind: ""
     property var noticeData: ({})
@@ -155,14 +158,42 @@ Widget {
         return parts.join(" ")
     }
 
+    /*! 从文案池随机挑一条；尽量不和上一次重复。 */
+    function pickVariant(kind, variants) {
+        if (!variants || variants.length === 0)
+            return ""
+        if (variants.length === 1)
+            return String(variants[0])
+        var last = kind === "tomorrow" ? lastTomorrowText : lastOutdoorText
+        var index = Math.floor(Math.random() * variants.length)
+        if (String(variants[index]) === last)
+            index = (index + 1 + Math.floor(Math.random() * (variants.length - 1))) % variants.length
+        var choice = String(variants[index])
+        if (kind === "tomorrow")
+            lastTomorrowText = choice
+        else
+            lastOutdoorText = choice
+        return choice
+    }
+
+    /*! 兼容新版文案池（texts / outdoorTexts）与旧版单条文案。 */
+    function textPool(primary, legacy) {
+        if (primary && typeof primary.length !== "undefined" && primary.length > 0)
+            return primary
+        return legacy ? [String(legacy)] : []
+    }
+
     function noticeFor(kind, data) {
         if (kind === "tomorrow") {
             var tomorrow = data && data.tomorrow
-            if (!tomorrow || tomorrow.available !== true || !tomorrow.text)
+            if (!tomorrow || tomorrow.available !== true)
+                return null
+            var tomorrowText = pickVariant("tomorrow", textPool(tomorrow.texts, tomorrow.text))
+            if (!tomorrowText)
                 return null
             return {
                 "kind": "tomorrow",
-                "text": String(tomorrow.text),
+                "text": tomorrowText,
                 "description": String(tomorrow.description || ""),
                 "temperatureHigh": String(tomorrow.temperatureHigh || ""),
                 "temperatureLow": String(tomorrow.temperatureLow || ""),
@@ -172,11 +203,14 @@ Widget {
                 "glowAlpha": tomorrow.glowAlpha || 0.15
             }
         }
-        if (!data || !data.outdoorText)
+        var outdoorText = data
+                ? pickVariant("outdoor", textPool(data.outdoorTexts, data.outdoorText))
+                : ""
+        if (!outdoorText)
             return null
         return {
             "kind": "outdoor",
-            "text": String(data.outdoorText),
+            "text": outdoorText,
             "description": String(data.description || ""),
             "temperature": String(data.temperature || ""),
             "iconPath": data.iconPath || "",
